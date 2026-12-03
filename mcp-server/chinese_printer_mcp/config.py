@@ -15,10 +15,13 @@ DEFAULTS = {
     "port": 8849,
     "typewriter_port": 8848,
     "mouse_assume_absolute": False,
+    "mouse_backend": "relative",
     "rehome_before_first_move": True,
     "poll_interval_ms": 300,
     "capture_scale": 0.5,
     "capture_quality": 75,
+    "capture_backend": "webstream",
+    "capture_timeout_s": 12,
     "default_timeout_s": 120,
 }
 
@@ -29,10 +32,13 @@ class Config:
     port: int = DEFAULTS["port"]
     typewriter_port: int = DEFAULTS["typewriter_port"]
     mouse_assume_absolute: bool = DEFAULTS["mouse_assume_absolute"]
+    mouse_backend: str = DEFAULTS["mouse_backend"]
     rehome_before_first_move: bool = DEFAULTS["rehome_before_first_move"]
     poll_interval_ms: int = DEFAULTS["poll_interval_ms"]
     capture_scale: float = DEFAULTS["capture_scale"]
     capture_quality: int = DEFAULTS["capture_quality"]
+    capture_backend: str = DEFAULTS["capture_backend"]
+    capture_timeout_s: int = DEFAULTS["capture_timeout_s"]
     default_timeout_s: int = DEFAULTS["default_timeout_s"]
 
     @property

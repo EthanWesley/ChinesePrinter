@@ -70,7 +70,7 @@ class ScrollAction(_Base):
 class TypeAction(_Base):
     t: Literal["type"]
     text: str = Field(min_length=1, max_length=20000)
-    enc: Literal["auto", "gbk", "unicode", "mdwin", "ascii", "base64"] = "auto"
+    enc: Literal["auto", "gbk", "unicode", "mdwin", "ekingsoft", "ascii", "base64"] = "auto"
     char_delay_ms: int = Field(default=0, ge=0, le=1000)
 
 

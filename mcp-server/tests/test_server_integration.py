@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import json
 import pathlib
 import sys
 
@@ -51,6 +52,8 @@ class FakeDevice:
         self.capture_width = 640
         self.capture_height = 360
         self.stop_calls = 0
+        self.rpc_calls = []
+        self.events = []
 
     # ---- 状态变更 ----
     def apply(self, lines: list[str]) -> None:
@@ -104,11 +107,20 @@ class FakeDevice:
             )
 
         if path == "/seq":
+            self.events.append("keyboard")
+            self.progress = 0
+            self.step = -1
             self.bodies.append(request.content)
             lines = [line for line in request.content.decode("ascii").splitlines() if line]
             self.posts.append(lines)
             self.apply(lines)
             return httpx.Response(200, json={"ok": True, "total": len(lines)})
+
+        if path == "/api/rpc":
+            call = json.loads(request.content)
+            self.rpc_calls.append(call)
+            self.events.append(call["method"])
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1})
 
         if path in ("/stop", "/abort"):
             self.stop_calls += 1
@@ -130,6 +142,9 @@ def device_env(monkeypatch, fake):
     monkeypatch.setattr(cfg, "port", 8849)
     monkeypatch.setattr(cfg, "typewriter_port", 8848)
     monkeypatch.setattr(cfg, "poll_interval_ms", 10)  # 轮询下限 50ms，仍然很快
+    monkeypatch.setattr(cfg, "mouse_backend", "relative")
+    monkeypatch.setattr(cfg, "capture_backend", "device")
+    monkeypatch.setattr(cfg, "mouse_assume_absolute", False)
 
     client = DeviceClient(cfg, transport=httpx.MockTransport(fake.handler))
     monkeypatch.setattr(server, "DEVICE", client)
@@ -137,6 +152,7 @@ def device_env(monkeypatch, fake):
         server, "MOUSE", MouseState(width=1920, height=1080, rehome=False, cursor=None)
     )
     monkeypatch.setattr(server, "SCREEN", {"width": 0, "height": 0})
+    monkeypatch.setattr(server, "IMAGE_SIZE", {"width": 0, "height": 0})
     return fake
 
 
@@ -200,6 +216,83 @@ def test_run_sequence_happy_path(device_env):
     assert "code 54725" in lines and "code 51453" in lines
     # tab 的 HID usage 为 0x2B=43，无修饰键
     assert "kbdset 0 43" in lines
+
+
+def test_single_step_is_reported_as_complete(device_env):
+    result = server.run_sequence([{"t": "wait", "ms": 1}])
+    assert result["ok"] and result["steps_done"] == 1
+
+
+def test_incomplete_chunk_is_not_success(device_env, monkeypatch):
+    fake = device_env
+    original = fake.apply
+
+    def incomplete(lines):
+        original(lines[:2])
+    monkeypatch.setattr(fake, "apply", incomplete)
+    result = server.run_sequence([{"t": "type", "text": "abc"}])
+    assert not result["ok"] and result["failed_step"] == 0
+    assert result["steps_done"] == 0
+    assert "切勿盲目重发" in result["hint"]
+
+
+def test_image_coordinates_use_returned_image_dimensions(device_env):
+    server.capture_screen(scale=0.5)
+    result = server.run_sequence([{"t": "click", "x": 160, "y": 90}], coordinate_space="image")
+    assert result["ok"]
+    assert server.MOUSE.cursor == (321, 181)
+
+
+def test_image_coordinates_require_capture_and_reject_out_of_bounds(device_env):
+    action = [{"t": "click", "x": 320, "y": 180}]
+    assert not server.run_sequence(action, coordinate_space="image")["ok"]
+    server.capture_screen(scale=0.5)
+    assert not server.run_sequence(action, coordinate_space="image")["ok"]
+    assert device_env.posts == []
+
+
+def test_rpc_absolute_click_and_keyboard_stay_in_order(device_env, monkeypatch):
+    monkeypatch.setattr(server.CFG, "mouse_backend", "kvm_rpc")
+    result = server.run_sequence([
+        {"t": "click", "x": 960, "y": 540},
+        {"t": "type", "text": "a"},
+        {"t": "click", "x": 1919, "y": 1079},
+    ])
+    assert result["ok"] and result["steps_done"] == 3
+    assert device_env.events == ["absMouseReport"] * 3 + ["keyboard"] + ["absMouseReport"] * 3
+    reports = [v["params"] for v in device_env.rpc_calls]
+    assert reports[0] == {"x": round(960 * 32767 / 1919), "y": round(540 * 32767 / 1079), "buttons": 0}
+    assert reports[1]["buttons"] == 1 and reports[2]["buttons"] == 0
+    assert reports[3] == {"x": 32767, "y": 32767, "buttons": 0}
+
+
+def test_rpc_rejects_unpositioned_click_before_any_action(device_env, monkeypatch):
+    monkeypatch.setattr(server.CFG, "mouse_backend", "kvm_rpc")
+    result = server.run_sequence([{"t": "type", "text": "a"}, {"t": "click"}])
+    assert not result["ok"] and result["failed_step"] == 1
+    assert not device_env.events
+
+
+def test_rpc_drag_retains_button_and_position(device_env, monkeypatch):
+    monkeypatch.setattr(server.CFG, "mouse_backend", "kvm_rpc")
+    result = server.run_sequence([{"t": "drag", "from": {"x": 0, "y": 0}, "to": {"x": 1919, "y": 1079}}])
+    assert result["ok"]
+    reports = [v["params"] for v in device_env.rpc_calls]
+    assert [(r["x"], r["y"], r["buttons"]) for r in reports] == [(0,0,0), (0,0,1), (32767,32767,1), (32767,32767,0)]
+
+
+def test_rpc_failed_release_attempts_to_release_again(device_env, monkeypatch):
+    from chinese_printer_mcp.device import DeviceError
+    monkeypatch.setattr(server.CFG, "mouse_backend", "kvm_rpc")
+    calls = []
+    def rpc(method, params):
+        calls.append(params.copy())
+        if len(calls) == 3:
+            raise DeviceError("connection lost")
+    monkeypatch.setattr(server.DEVICE, "mouse_rpc", rpc)
+    result = server.run_sequence([{"t": "click", "x": 100, "y": 100}])
+    assert not result["ok"] and result["execution_uncertain"]
+    assert [c["buttons"] for c in calls] == [0, 1, 0, 0]
 
 
 def test_run_sequence_rejects_typewriter_busy(device_env):

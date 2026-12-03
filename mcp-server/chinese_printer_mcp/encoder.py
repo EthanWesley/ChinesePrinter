@@ -12,7 +12,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-ENCODINGS = ("auto", "gbk", "unicode", "mdwin", "ascii", "base64")
+ENCODINGS = ("auto", "gbk", "unicode", "mdwin", "ekingsoft", "ascii", "base64")
 
 _ASCII_ALNUM = re.compile(r"^[A-Za-z0-9]$")
 MDWIN_XOR_KEY = 996
@@ -50,6 +50,28 @@ def text_to_alt_sequence(
         raise ValueError(f"unknown encoding: {encoding}")
 
     items: list[dict] = []
+
+    if encoding == "ekingsoft":
+        # 微信端按 UTF-16 单元处理；iconv-lite 的 GBK 扩展与 Python gb18030
+        # 的双字节映射只在以下四个 BMP 字符上不同。
+        for unit in _utf16_units(text):
+            if unit < 0x80:
+                items.append({"code": unit * 256 + 0x40})
+                continue
+            if unit == 0x1E3F:
+                encoded = b"\xa8\xbc"
+            elif unit in (0x20AC, 0xE5E5, 0xE7C7):
+                encoded = b""
+            else:
+                try:
+                    encoded = chr(unit).encode("gb18030")
+                except UnicodeEncodeError:
+                    encoded = b""
+            if len(encoded) == 2:
+                items.extend({"code": byte * 256 + 0x40} for byte in encoded)
+            else:
+                items.append({"code": unit})
+        return items
 
     if encoding == "mdwin":
         for unit in _utf16_units(text):

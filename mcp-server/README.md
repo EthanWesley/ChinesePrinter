@@ -18,11 +18,28 @@ AI harness ──MCP stdio──▶ python -m chinese_printer_mcp.server
 
 - Python ≥ 3.10。
 - 设备已装本仓库固件与脚本（在设备上 `sudo sh install.sh` 部署/更新），`automation_server.sh` 在 :8849 运行；先 `curl http://<设备IP>:8849/health` 确认。
-- 真机已验证参数：`CAPTURE_DEVICE=/dev/video0`、`CAPTURE_YIELD_KVM=1`、`MOUSE_DEVICE=/dev/hidg2`、`MOUSE_REPORT_SIZE=3`、`MOUSE_ABSOLUTE=0`（3 字节相对鼠标，无滚轮）。安装脚本会自动写入 env。
-- 目标 PC 开启 NumLock（Alt 码依赖数字小键盘），关闭 Windows「提高指针精确度」，否则点击会偏移。
+- 设备与鼠标配置应根据实际硬件设置；通过 `get_status` 和设备 `/probe` 查看当前值。
+- 默认在运行 MCP 的电脑上用 `ffmpeg` 解码 KVM 的 HTTP H.264 视频流；请确保 `ffmpeg` 位于 PATH。视频流不可用时截图会超时返回错误，不自动占用采集设备。
+- 目标 PC 开启 NumLock（Alt 码依赖数字小键盘）。使用相对鼠标时还需调整目标机指针速度和加速；绝对鼠标不依赖这些设置。
 - HDMI 采集线与 USB HID 线已接好，且目标机 HDMI 输出必须处于激活状态；休眠/无信号时 `/capture` 会返回 503。
 
 ## 安装
+
+设备端原有一键安装/更新命令保持不变，在 KVM 设备上运行：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/EthanWesley/ChinesePrinter/main/remote_install.sh | sudo sh
+```
+
+该命令更新设备上的服务；MCP 是运行在电脑上的独立 Python 包，需要在电脑上使用
+与 MCP 配置相同的 Python 安装或升级（需已安装 Git）：
+
+```sh
+python -m pip install --upgrade "git+https://github.com/EthanWesley/ChinesePrinter.git@main#subdirectory=mcp-server"
+```
+
+若配置通过 `cwd` 直接运行源码，需更新该源码目录或改用已安装的包。完成后重启 MCP 客户端。
+默认视频流截图还需要电脑上的 `ffmpeg` 可通过 PATH 找到。
 
 在仓库根目录执行（PyPI 慢或不可达时加 `-i https://pypi.tuna.tsinghua.edu.cn/simple`）：
 
@@ -54,12 +71,23 @@ cp mcp-server/config.json.example ~/.chinese-printer-mcp.json
 
 确认连接：`get_status` 返回 `ok: true`，检查 `capture_available` / `mouse_available` / `keyboard_available` 与 `screen`。
 
-`set_config` 的 `mouse_assume_absolute`、`rehome_before_first_move`、`poll_interval_ms` 均会实际生效。
-绝对坐标模式需要两端一致：PC 侧 `set_config(mouse_assume_absolute=true)`，同时设备端
-`/opt/chinese-printer/chinese-printer.env` 设 `MOUSE_ABSOLUTE=1` 并重启服务；此时坐标以
-`mabs` 单条报告下发（0–32767 归一化），不再分段与 rehome。
+推荐在支持 Luckfox KVM 网页 `absMouseReport` 的设备上调用
+`set_config(mouse_backend="kvm_rpc")`，后续序列使用网页服务的绝对 HID 报告，
+不需修改设备固件。默认 `relative` 保持旧设备兼容；配置写入本机配置文件，
+已运行的其他 MCP 进程需重新启动才能读取新配置。KVM 网页服务必须可访问且支持此接口。
+绝对坐标针对目标机显示区域归一化；多显示器、显示缩放、画面变化与模型识别错误
+仍需现场核对。一次序列的首次点击必须提供坐标；横向滚动和跨鼠标动作按住键盘
+暂不支持。网页鼠标通道与其他客户端没有跨进程事务锁，执行期间应避免其他人操作。
+
+旧版 `mouse_assume_absolute` 依赖设备端 `MOUSE_ABSOLUTE` 和具体 HID 描述符及报告格式；
+仅两端开关一致不足以保证点击正确，请勿把它当作 `kvm_rpc` 的替代方案。
 
 ## 接入 harness
+
+> 面向终端用户的 MCP 配置教程见 [`docs/mcp-client-setup.md`](../docs/mcp-client-setup.md)。
+> 国产 Agent 优先：WorkBuddy / CodeBuddy、通义灵码、Trae、Cherry Studio 等；
+> 另含 Claude Desktop / Code、Cursor、Cline、Continue、Codex、Open Interpreter，
+> 以及各系统配置路径、Python 绝对路径要点与排错清单。
 
 stdio 启动命令（FastMCP 默认 stdio）：
 
@@ -142,7 +170,12 @@ asyncio.run(main())
 ]
 ```
 
-`type` 用 Alt 码逐字符输入，`enc` 可选 `auto`（默认，有 GBK 表时用 `gbk`）/`gbk`/`unicode`/`mdwin`/`ascii`/`base64`，目标机代码页与输入法需与所选编码匹配。`scroll` 的 `dy` 为正表示向上。
+`type` 用 Alt 码逐字符输入，`enc` 可选 `auto`（默认，有 GBK 表时用 `gbk`）/`gbk`/`unicode`/`mdwin`/`ekingsoft`/`ascii`/`base64`，目标机代码页与输入法需与所选编码匹配。`scroll` 的 `dy` 为正表示向上。
+
+鑫忆 eKingsoft、部分运邦病历系统可尝试 `{"t":"type","text":"中文","enc":"ekingsoft"}`。
+该模式按微信端规则把 GBK 双字节各自转为一个 Alt 码，ASCII 也参与同样的转换；
+不发送微信端设备专用的 18/19 标记。与微信端一致，换行和制表符等 ASCII 控制字符也会转成编码值；
+需要真正换行或切换字段时，请使用独立的 `key` 动作（如 `enter`、`tab`）。实际兼容性需在目标系统验证。
 
 ## 坐标与鼠标
 
@@ -159,7 +192,12 @@ asyncio.run(main())
 | `无法连接设备` | 确认设备上电、同网段、`host` 正确；`curl http://<host>:8849/health` 直连验证 |
 | `capture` 返回 503 | 目标机 HDMI 无信号/休眠时会超时；也可能无 `/dev/video*` 或 `capture` 二进制缺失。设备上跑 `curl :8849/capture -i` 看 `detail`，再跑 `sh probe_device.sh` |
 | rkisp 节点卡死 | 不要改动 `CAPTURE_DEVICE`；真机必须使用 rkcif 直采 `/dev/video0`，`video11+` 在当前固件上 `STREAMON` 会内核 oops |
-| 截图时 Web 视频短暂中断 | rkcif 只有一路 DMA，截图与设备自带 `kvm_video`（Web 视频）无法同时独占 `/dev/video0`。默认 `CAPTURE_YIELD_KVM=1`：截图时让 `kvm_video` 短暂退出，抓完由 `kvm_app` 自动恢复（约 3 秒）。若不允许中断，设 `CAPTURE_YIELD_KVM=0`，此时视频占用期间截图返回 503 |
+| 截图时 Web 视频中断或无信号 | 检查 MCP 的 `capture_backend`。推荐 `webstream`：在电脑端解码共享视频流，不调用设备 `/capture` 回退。若流无数据或设备报告无信号，截图会失败；需先恢复视频源，不能视为并行功能已验证。`device` 模式可能触发旧版设备的 V4L2 回退并中断网页画面 |
+
+设备端新版本默认 `CAPTURE_ALLOW_V4L2_FALLBACK=0`、`CAPTURE_YIELD_KVM=0`，
+Web 流出错时不会自动抢占采集设备。仅在明确需要直采并接受视频中断时配置
+`CAPTURE_PREFER=v4l2`，必要时再设置 `CAPTURE_YIELD_KVM=1`。修改设备端源码不会
+自动更新已安装的服务，需部署并重启后才生效。
 | `mouse_available: false` | 没有 `/dev/hidg*` 鼠标 gadget，鼠标动作不生效，可先用键盘 |
 | 409 通道忙 | `:8848` 打字机正在打字，或 `:8849` 自身在跑序列；先 `stop_sequence` 或等打字结束 |
 | 乱码 / 无输入 | 检查目标机 NumLock、输入法与代码页，换 `type.enc`；Alt 码必须走数字小键盘 |
@@ -169,7 +207,7 @@ asyncio.run(main())
 ## 测试
 
 ```bash
-cd mcp-server && python -m pytest tests -q   # 46 passed
+cd mcp-server && python -m pytest tests -q
 ```
 
 真机连通性可跳过 MCP stdio 直接验证设备客户端：
@@ -184,3 +222,15 @@ CHINESEPRINTER_HOST=192.168.10.114 python -c \
 ```bash
 node tests/encoding.test.cjs
 ```
+
+# 批量填表：截图坐标与执行状态
+
+先调用 `capture_screen`，然后将同一张返回图上的坐标直接用于
+`run_sequence(actions=[...], coordinate_space="image")`。默认的 `screen`
+坐标仍为原始屏幕像素；`image` 会依据最近截图的尺寸换算。
+截图缩放只解决坐标比例；相对鼠标还受系统鼠标加速、指针速度影响，所有模式均受界面及焦点变化影响；
+优先在确认焦点后使用 Tab 串联字段，并在填写后截图核对。切勿凭设备返回成功推断内容正确。
+
+`steps_done` 是确认完整执行的动作数；`failed_step` 为可能未完成的动作索引。
+某个动作可能已经部分执行。超时或连接错误还可能导致执行状态未知；先检查设备状态和界面，
+不要自动重发。多段执行时 `lines_executed` 累计各段已确认的设备协议行数。

@@ -123,8 +123,8 @@ fi
 
 # 采集设备：真机 rkisp 节点会导致流启动异常，默认锁定 rkcif /dev/video0
 CAPTURE_DEVICE="${CAPTURE_DEVICE:-${EXISTING_CAPTURE_DEVICE:-/dev/video0}}"
-# 截图与 Web 视频争用 rkcif 单路 DMA：默认截图时临时让出 kvm_video（抓完自动恢复）
-CAPTURE_YIELD_KVM="${CAPTURE_YIELD_KVM:-${EXISTING_CAPTURE_YIELD_KVM:-1}}"
+# 截图与 Web 视频争用 rkcif 单路 DMA；默认不让出 kvm_video，更新时保留已有配置。
+CAPTURE_YIELD_KVM="${CAPTURE_YIELD_KVM:-${EXISTING_CAPTURE_YIELD_KVM:-0}}"
 # 截图后端：webstream=从 kvm_app 的 H.264 Web 流抽帧（首选，不抢 DMA）；v4l2=直采保底
 CAPTURE_PREFER="${CAPTURE_PREFER:-${EXISTING_CAPTURE_PREFER:-webstream}}"
 WEBSTREAM_URL="${WEBSTREAM_URL:-${EXISTING_WEBSTREAM_URL:-http://127.0.0.1:80/video/stream}}"
@@ -842,6 +842,7 @@ printf "  AI 自动化: ${CYAN}http://%s:%s${NC}  (MCP 服务器连接此端口)
 printf "  HID 设备:  %s\n" "$HID_DEVICE"
 printf "  依赖:      socat + awk（系统自带，无 Python）\n"
 printf "  安装目录:  %s\n" "$INSTALL_DIR"
+echo "  MCP 电脑端需单独安装或升级，详见项目 mcp-server/README.md"
 echo ""
 echo "  服务管理:"
 if [ "$HAS_SYSTEMD" -eq 1 ]; then

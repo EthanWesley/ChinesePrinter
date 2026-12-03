@@ -51,6 +51,23 @@ def test_mdwin_encrypts_utf16_units():
     ]
 
 
+def test_ekingsoft_matches_wechat_reference_vectors():
+    assert text_to_alt_sequence("中文A \n", "ekingsoft") == [
+        {"code": 54848}, {"code": 53312},
+        {"code": 52800}, {"code": 50240},
+        {"code": 16704}, {"code": 8256}, {"code": 2624},
+    ]
+
+
+def test_ekingsoft_gbk_extensions_and_utf16_fallback():
+    assert text_to_alt_sequence("ǹḿ€\ue5e5\ue7c7😀", "ekingsoft") == [
+        {"code": 43072}, {"code": 48960},  # U+01F9 -> A8 BF
+        {"code": 43072}, {"code": 48192},  # U+1E3F -> A8 BC
+        {"code": 8364}, {"code": 0xE5E5}, {"code": 0xE7C7},
+        {"code": 0xD83D}, {"code": 0xDE00},
+    ]
+
+
 def test_unknown_encoding_rejected():
     try:
         text_to_alt_sequence("a", "rot13")

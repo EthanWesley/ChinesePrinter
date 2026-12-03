@@ -56,6 +56,12 @@ def test_type_uses_gbk_table():
     ]
 
 
+def test_ekingsoft_uses_normal_alt_code_protocol():
+    assert translate([{"t": "type", "text": "中A", "enc": "ekingsoft"}]) == [
+        "step 0", "code 54848", "code 53312", "code 16704"
+    ]
+
+
 def test_type_control_characters():
     assert translate([{"t": "type", "text": "a\nb\tc"}]) == [
         "step 0",

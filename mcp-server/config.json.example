@@ -7,5 +7,7 @@
   "poll_interval_ms": 300,
   "capture_scale": 0.5,
   "capture_quality": 75,
+  "capture_backend": "webstream",
+  "capture_timeout_s": 12,
   "default_timeout_s": 120
 }

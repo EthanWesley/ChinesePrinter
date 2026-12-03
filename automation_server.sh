@@ -43,9 +43,9 @@ CAPTURE_BIN="${CAPTURE_BIN:-$INSTALL_DIR/capture}"
 # 启动流时会触发内核异常，因此默认显式锁定 video0。
 CAPTURE_DEVICE="${CAPTURE_DEVICE:-/dev/video0}"
 # 硬件限制：rkcif 只有一路 DMA，设备自带 kvm_video(Web 视频) 与截图无法同时独占 video0。
-# CAPTURE_YIELD_KVM=1（默认）：抓帧失败时临时让 kvm_video 退出，抓完由 kvm_app 自动拉起。
+# CAPTURE_YIELD_KVM=1：抓帧失败时临时让 kvm_video 退出，抓完由 kvm_app 自动拉起。
 # CAPTURE_YIELD_KVM=0：不让出，Web 视频占用时 /capture 直接返回 503。
-CAPTURE_YIELD_KVM="${CAPTURE_YIELD_KVM:-1}"
+CAPTURE_YIELD_KVM="${CAPTURE_YIELD_KVM:-0}"
 
 # ---- 截图后端选择 ----
 # webstream（默认，首选）：复用 kvm_app 已经在推的 Web 视频流
@@ -53,6 +53,7 @@ CAPTURE_YIELD_KVM="${CAPTURE_YIELD_KVM:-1}"
 #   优点：不抢 /dev/video0 的 rkcif 单路 DMA、Web 视频不中断、无需 kill kvm_video。
 # v4l2（保底）：原 capture 二进制直采 /dev/video0，必要时临时让出 kvm_video。
 CAPTURE_PREFER="${CAPTURE_PREFER:-webstream}"
+CAPTURE_ALLOW_V4L2_FALLBACK="${CAPTURE_ALLOW_V4L2_FALLBACK:-0}"
 WEBSTREAM_URL="${WEBSTREAM_URL:-http://127.0.0.1:80/video/stream}"
 WEBSTREAM_TIMEOUT="${WEBSTREAM_TIMEOUT:-25}"
 FFMPEG_BIN="${FFMPEG_BIN:-ffmpeg}"
@@ -320,6 +321,11 @@ api_capture() {
 
     # 保底：V4L2 直采（webstream 未启用或失败时）
     if [ "$_rc" != "0" ] || [ ! -s "$_tmp_frame" ]; then
+        if [ "$CAPTURE_PREFER" = "webstream" ] && [ "$CAPTURE_ALLOW_V4L2_FALLBACK" != "1" ]; then
+            rm -f "$_tmp_frame" "$_tmp_meta" "$_err_file"
+            http_json 503 '{"ok":false,"msg":"Web 视频流截图失败；未使用 V4L2 直采以保护远程画面"}'
+            return
+        fi
         [ "$CAPTURE_PREFER" = "webstream" ] && warn "Web 流不可用，回退 V4L2 直采保底路径"
         _backend="v4l2"
         if [ ! -x "$CAPTURE_BIN" ]; then
@@ -633,7 +639,7 @@ fi
 
 export INSTALL_DIR PORT STATE_DIR LOG_FILE
 export CAPTURE_BIN CAPTURE_DEVICE CAPTURE_YIELD_KVM SEQ_BIN PROBE_BIN
-export CAPTURE_PREFER WEBSTREAM_URL WEBSTREAM_TIMEOUT FFMPEG_BIN
+export CAPTURE_PREFER CAPTURE_ALLOW_V4L2_FALLBACK WEBSTREAM_URL WEBSTREAM_TIMEOUT FFMPEG_BIN
 export REPORT_DELAY MOUSE_REPORT_SIZE MOUSE_ABSOLUTE
 export KBD_DEVICE MOUSE_DEVICE
 

@@ -14,7 +14,7 @@ from chinese_printer_mcp.device import DeviceClient, DeviceError  # noqa: E402
 
 
 def make_client(handler):
-    cfg = Config(host="kvm.test", port=8849, typewriter_port=8848)
+    cfg = Config(host="kvm.test", port=8849, typewriter_port=8848, capture_backend="device")
     return DeviceClient(cfg, transport=httpx.MockTransport(handler))
 
 
@@ -57,6 +57,27 @@ def test_capture_error_surfaces_device_message():
     with pytest.raises(DeviceError) as exc:
         client.capture()
     assert "no /dev/video0" in str(exc.value)
+
+
+def test_webstream_timeout_does_not_call_device_capture(monkeypatch):
+    import subprocess
+    monkeypatch.setattr("chinese_printer_mcp.device.shutil.which", lambda _: "ffmpeg")
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+    monkeypatch.setattr("chinese_printer_mcp.device.subprocess.run", timeout)
+    client = DeviceClient(Config(host="kvm.test", capture_timeout_s=2),
+                          transport=httpx.MockTransport(lambda req: pytest.fail("unexpected device request")))
+    with pytest.raises(DeviceError, match="未切换"):
+        client.capture()
+
+
+def test_webstream_returns_ffmpeg_image(monkeypatch):
+    import subprocess
+    monkeypatch.setattr("chinese_printer_mcp.device.shutil.which", lambda _: "ffmpeg")
+    monkeypatch.setattr("chinese_printer_mcp.device.subprocess.run",
+                        lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, stdout=b"jpeg", stderr=b""))
+    image, metadata = DeviceClient(Config(host="kvm.test")).capture()
+    assert image == b"jpeg" and metadata["backend"] == "webstream"
 
 
 def test_post_sequence_sends_ascii_lines():
